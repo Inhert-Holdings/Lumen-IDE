@@ -24,6 +24,8 @@ export type LlmSettings = {
   recentModels: string[];
   helperRecentModels: string[];
   lowResourceMode: boolean;
+  helperTaskPreset: "general" | "terminal_first" | "browser_first" | "repo_first" | "transcript_first";
+  agentProfile: "general" | "nemoclaw";
   permissionPreset:
     | "read_only"
     | "local_edit_only"
@@ -104,6 +106,75 @@ export type PreviewScreenshot = {
   title: string;
 };
 
+export type PreviewScreenshotCompare = {
+  baselinePath: string;
+  currentPath: string;
+  baselineHash: string;
+  currentHash: string;
+  sameHash: boolean;
+  baselineBytes: number;
+  currentBytes: number;
+  sizeDelta: number;
+  byteSimilarity: number;
+};
+
+export type SkillCatalogSource = {
+  id: string;
+  label: string;
+  sourceRoot: string;
+  installRoot: string;
+  count: number;
+};
+
+export type SkillEntry = {
+  id: string;
+  sourceId: string;
+  sourceLabel: string;
+  sourceRoot: string;
+  installRoot: string;
+  name: string;
+  description: string;
+  path: string;
+  relativePath: string;
+  frontmatter: Record<string, string>;
+  bodyPreview: string;
+  localLinks: string[];
+  linkCount: number;
+  missingLinks: string[];
+  score: number;
+};
+
+export type SkillCatalog = {
+  generatedAt: string;
+  sources: SkillCatalogSource[];
+  totalSkills: number;
+  skills: SkillEntry[];
+};
+
+export type SkillRecommendation = {
+  query: string;
+  catalog: {
+    generatedAt: string;
+    sources: SkillCatalogSource[];
+    totalSkills: number;
+  };
+  selected: SkillEntry[];
+  prompt: string;
+};
+
+export type SkillSmokeTestResult = {
+  ok: boolean;
+  checked: number;
+  passed: number;
+  failed: number;
+  failures: Array<{ id: string; path: string; reason: string }>;
+  catalog: {
+    generatedAt: string;
+    sources: SkillCatalogSource[];
+    totalSkills: number;
+  };
+};
+
 export type PreviewPickedSelector = {
   selector: string;
   tag: string;
@@ -154,6 +225,7 @@ declare global {
         getRoot: () => Promise<{ root: string }>;
         openFolder: () => Promise<{ cancelled: boolean; root: string }>;
         setRoot: (payload: { root: string; source?: string }) => Promise<{ ok: boolean; root: string }>;
+        onRootChanged: (listener: (payload: { root: string; source?: string; timestamp?: string }) => void) => () => void;
         list: (payload?: { path?: string }) => Promise<{ root: string; tree: WorkspaceNode }>;
         read: (payload: { path: string }) => Promise<{ path: string; content: string }>;
         write: (payload: {
@@ -349,6 +421,13 @@ declare global {
           source?: "user" | "agent";
           preset?: LlmSettings["permissionPreset"];
         }) => Promise<PreviewScreenshot>;
+        compareScreenshots: (payload: {
+          baselinePath: string;
+          currentPath: string;
+          approved?: boolean;
+          source?: "user" | "agent";
+          preset?: LlmSettings["permissionPreset"];
+        }) => Promise<PreviewScreenshotCompare>;
         browserClick: (payload: {
           selector: string;
           url?: string;
@@ -424,6 +503,25 @@ declare global {
           };
           process: { pid: number; uptimeSec: number; memoryRss: number };
         }>;
+      };
+      skills: {
+        list: () => Promise<SkillCatalog>;
+        refresh: () => Promise<SkillCatalog>;
+        recommend: (payload: {
+          query: string;
+          limit?: number;
+          includeContent?: boolean;
+          maxContentChars?: number;
+        }) => Promise<SkillRecommendation>;
+        smokeTest: () => Promise<SkillSmokeTestResult>;
+      };
+      debug: {
+        log: (payload: {
+          level?: "info" | "warn" | "error" | string;
+          source?: string;
+          message: string;
+          meta?: Record<string, unknown>;
+        }) => Promise<{ ok: boolean }>;
       };
       audit: {
         list: () => Promise<{ entries: AuditEntry[] }>;

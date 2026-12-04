@@ -11,6 +11,7 @@ export const createWorkspaceSlice: AppSliceCreator<WorkspaceSlice> = (set) => ({
         workspaceRoot: root,
         tree,
         selectedPath: root,
+        pendingChanges: changed ? [] : state.pendingChanges,
         projectInspection: changed ? null : state.projectInspection,
         appliedPatchHistory: changed ? [] : state.appliedPatchHistory,
         taskGraph: changed ? [] : state.taskGraph,

@@ -1,6 +1,5 @@
 import { Suspense, lazy } from "react";
 
-import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/state/useAppStore";
 
 const TerminalPanel = lazy(() =>
@@ -27,24 +26,28 @@ export function BottomPanel() {
   const problemsCount = timeline.filter((entry) => entry.status === "failed" || entry.status === "blocked").length;
 
   return (
-    <div className="flex h-full flex-col border-t border-border bg-[#0a1018]">
-      <div className="border-b border-border px-2 py-1.5">
-        <div className="mb-1.5 flex items-center justify-between">
-          <div className="text-[11px] uppercase tracking-[0.18em] text-muted">Bottom Panel</div>
+    <div className="panel-surface border-t border-white/5">
+      <div className="panel-header">
+        <div className="mb-2 flex items-start justify-between gap-3">
+          <div>
+            <div className="panel-kicker">Runtime</div>
+            <div className="panel-title">Terminals, problems, and run logs</div>
+            <div className="panel-subtitle">Keep execution visible without leaving the workspace.</div>
+          </div>
           <div className="flex items-center gap-2 text-[11px] text-muted">
-            <span className="shell-pill">{terminalTabs.length} terminals</span>
-            <span className={`shell-pill ${problemsCount ? "text-warn" : "text-good"}`}>{problemsCount} problems</span>
+            <span className="metric-badge">{terminalTabs.length} terminals</span>
+            <span className={`metric-badge ${problemsCount ? "text-warn" : "text-good"}`}>{problemsCount} problems</span>
           </div>
         </div>
-        <div className="flex flex-wrap gap-1">
+        <div className="tab-strip">
           {tabs.map((tab) => (
-            <Button
+            <button
               key={tab.id}
-              className={tab.id === bottomPanelTab ? "border-accent bg-accent/10 text-accent" : ""}
+              className={`panel-tab text-[11px] ${tab.id === bottomPanelTab ? "active" : ""}`}
               onClick={() => setBottomPanelTab(tab.id)}
             >
               {tab.label}
-            </Button>
+            </button>
           ))}
         </div>
       </div>

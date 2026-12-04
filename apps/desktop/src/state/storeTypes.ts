@@ -87,11 +87,13 @@ export type RightPanelTab =
   | "permissions"
   | "settings"
   | "audit"
-  | "diagnostics";
+  | "diagnostics"
+  | "skills";
 
 export type BottomPanelTab = "terminal" | "problems" | "run_logs";
 
 export type AgentMode = "manual" | "live_build";
+export type UiPerformanceMetric = "app_bootstrap_ms" | "workspace_open_ms" | "panel_switch_ms";
 
 export function createDefaultSessionMemory(): SessionMemory {
   return {
@@ -113,11 +115,20 @@ export type UiSlice = {
   explorerVisible: boolean;
   terminalVisible: boolean;
   commandPaletteOpen: boolean;
+  focusMode: boolean;
+  showAdvancedPanels: boolean;
+  performanceMetrics: Record<UiPerformanceMetric, number[]>;
   rightPanelTab: RightPanelTab;
   bottomPanelTab: BottomPanelTab;
   toggleExplorer: () => void;
   toggleTerminal: () => void;
   toggleCommandPalette: (open?: boolean) => void;
+  setFocusMode: (enabled: boolean) => void;
+  toggleFocusMode: () => void;
+  setShowAdvancedPanels: (enabled: boolean) => void;
+  toggleShowAdvancedPanels: () => void;
+  recordPerformanceMetric: (metric: UiPerformanceMetric, valueMs: number) => void;
+  clearPerformanceMetrics: () => void;
   setRightPanelTab: (tab: RightPanelTab) => void;
   setBottomPanelTab: (tab: BottomPanelTab) => void;
 };

@@ -78,6 +78,24 @@ test("extractActionsFromText supports git merge/rebase/cherry-pick actions", () 
   assert.equal(actions[2]?.commit, "abc1234");
 });
 
+test("extractActionsFromText unwraps nested write_file content envelopes", () => {
+  const actions = extractActionsFromText(
+    JSON.stringify([
+      {
+        type: "write_file",
+        path: "src/app.js",
+        content: {
+          summary: "Create a file",
+          content: "console.log('ok');"
+        }
+      }
+    ])
+  );
+
+  assert.equal(actions[0]?.type, "write_file");
+  assert.equal(actions[0]?.content, "console.log('ok');");
+});
+
 test("autonomous loop handles preview + policy gating and skips online-only actions", async () => {
   const actions: AgentAction[] = [
     { type: "preview_start", command: "pnpm dev", reason: "Start app" },
@@ -159,10 +177,12 @@ test("buildTaskGraph appends verify/propose/apply nodes when file writes exist",
     { type: "write_file", path: "src/App.tsx", content: "next" }
   ]);
 
-  assert.equal(nodes.length, 5);
+  assert.equal(nodes.length, 7);
   assert.equal(nodes[2]?.phase, "verify");
-  assert.equal(nodes[3]?.phase, "propose");
-  assert.equal(nodes[4]?.phase, "apply");
+  assert.equal(nodes[3]?.phase, "recover");
+  assert.equal(nodes[4]?.phase, "propose");
+  assert.equal(nodes[5]?.phase, "apply");
+  assert.equal(nodes[6]?.phase, "summarize");
 });
 
 test("deriveRecoverySuggestions includes dependency install and compile localization", () => {
@@ -177,4 +197,25 @@ test("deriveRecoverySuggestions includes dependency install and compile localiza
   assert.equal(suggestions.some((item) => item.policy === "install_dependencies"), true);
   assert.equal(suggestions.some((item) => item.policy === "localize_compile_error"), true);
   assert.equal(suggestions.some((item) => item.policy === "rollback_patch"), true);
+});
+
+test("deriveRecoverySuggestions detects python missing module and port conflicts", () => {
+  const suggestions = deriveRecoverySuggestions({
+    failedAction: { type: "run_cmd", command: "python app.py" },
+    error: "ModuleNotFoundError: No module named 'fastapi'",
+    output: "Address already in use 8000",
+    hasPendingChanges: false,
+    recoveryAttempt: 1
+  });
+
+  assert.equal(
+    suggestions.some(
+      (item) => item.policy === "install_dependencies" && item.action?.command?.includes("python -m pip install fastapi")
+    ),
+    true
+  );
+  assert.equal(
+    suggestions.some((item) => item.policy === "inspect_port_conflict" && item.action?.command?.includes(":8000")),
+    true
+  );
 });

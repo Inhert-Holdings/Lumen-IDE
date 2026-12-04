@@ -1,4 +1,6 @@
 export type Provider = "lmstudio" | "ollama" | "custom";
+export type AgentProfile = "general" | "nemoclaw";
+export type HelperTaskPreset = "general" | "terminal_first" | "browser_first" | "repo_first" | "transcript_first";
 export type PermissionPreset =
   | "read_only"
   | "local_edit_only"
@@ -26,7 +28,9 @@ export type LlmConfig = {
   recentModels: string[];
   helperRecentModels: string[];
   lowResourceMode: boolean;
+  helperTaskPreset: HelperTaskPreset;
   permissionPreset: PermissionPreset;
+  agentProfile: AgentProfile;
 };
 
 export type ChatMessage = {
@@ -54,7 +58,9 @@ export const LM_STUDIO_PRESET: Omit<
   | "autoManageLocalRuntime"
   | "autoStopMinutes"
   | "lowResourceMode"
+  | "helperTaskPreset"
   | "permissionPreset"
+  | "agentProfile"
 > = {
   provider: "lmstudio",
   baseUrl: "http://localhost:1234/v1",
@@ -77,12 +83,37 @@ export const OLLAMA_PRESET: Omit<
   | "autoManageLocalRuntime"
   | "autoStopMinutes"
   | "lowResourceMode"
+  | "helperTaskPreset"
   | "permissionPreset"
+  | "agentProfile"
 > = {
   provider: "ollama",
   baseUrl: "http://localhost:11434/v1",
   model: "qwen2.5-coder:7b",
   apiKey: ""
+};
+
+export const NEMO_CLAW_PRESET: Partial<LlmConfig> = {
+  provider: "ollama",
+  baseUrl: "http://localhost:11434/v1",
+  model: "qwen2.5-coder:7b",
+  apiKey: "",
+  helperEnabled: true,
+  helperUsesMainConnection: true,
+  helperProvider: "ollama",
+  helperBaseUrl: "http://localhost:11434/v1",
+  helperModel: "tinyllama:1.1b",
+  helperApiKey: "",
+  onlineMode: false,
+  compactMode: true,
+  autoManageLocalRuntime: true,
+  autoStopMinutes: 10,
+  recentModels: ["qwen2.5-coder:7b", "qwen2.5-coder:latest"],
+  helperRecentModels: ["tinyllama:1.1b"],
+  lowResourceMode: false,
+  helperTaskPreset: "terminal_first",
+  permissionPreset: "trusted_workspace_profile",
+  agentProfile: "nemoclaw"
 };
 
 export function defaultLlmConfig(): LlmConfig {
@@ -101,7 +132,9 @@ export function defaultLlmConfig(): LlmConfig {
     recentModels: [LM_STUDIO_PRESET.model, OLLAMA_PRESET.model],
     helperRecentModels: ["Qwen2.5-Coder-1.5B-Instruct", "qwen2.5-coder:1.5b", OLLAMA_PRESET.model],
     lowResourceMode: false,
-    permissionPreset: "full_local_workspace"
+    helperTaskPreset: "general",
+    permissionPreset: "full_local_workspace",
+    agentProfile: "general"
   };
 }
 

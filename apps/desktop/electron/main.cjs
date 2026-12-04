@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, createHash } = require("node:crypto");
 
 const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require("electron");
 const pty = require("node-pty");
@@ -10,6 +10,7 @@ const { chromium } = require("playwright-core");
 const simpleGit = require("simple-git");
 const { registerIpcHandlers } = require("./ipc/registerHandlers.cjs");
 const { createPolicyManager } = require("./managers/policyManager.cjs");
+const { createSkillsManager } = require("./managers/skillsManager.cjs");
 const { createRuntimeManager } = require("./managers/runtimeManager.cjs");
 const { createTerminalManager } = require("./managers/terminalManager.cjs");
 
@@ -38,6 +39,67 @@ const POLICY_PRESETS = new Set([
   "trusted_workspace_profile"
 ]);
 
+let debugLogRoot = "";
+let debugLogPath = "";
+
+function findRepoRoot(startPath) {
+  let current = path.resolve(startPath || ".");
+  while (true) {
+    const hasWorkspace = fs.existsSync(path.join(current, "pnpm-workspace.yaml"));
+    const hasGit = fs.existsSync(path.join(current, ".git"));
+    if (hasWorkspace || hasGit) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return "";
+}
+
+function resolveDebugLogRoot() {
+  if (debugLogRoot) return debugLogRoot;
+  const candidates = [process.cwd(), APP_ROOT, path.join(APP_ROOT, ".."), path.dirname(process.execPath)];
+  for (const candidate of candidates) {
+    try {
+      const root = findRepoRoot(candidate);
+      if (root) {
+        debugLogRoot = path.join(root, "logs");
+        return debugLogRoot;
+      }
+    } catch {
+      // Ignore candidate failure.
+    }
+  }
+
+  if (app && typeof app.isReady === "function" && app.isReady()) {
+    debugLogRoot = path.join(app.getPath("userData"), "logs");
+  } else {
+    debugLogRoot = path.join(process.cwd(), "logs");
+  }
+  return debugLogRoot;
+}
+
+function writeDebugLog(level, source, message, meta = {}) {
+  try {
+    const root = resolveDebugLogRoot();
+    fs.mkdirSync(root, { recursive: true });
+    if (!debugLogPath) {
+      debugLogPath = path.join(root, "lumen-debug.log");
+    }
+    const entry = {
+      timestamp: new Date().toISOString(),
+      level,
+      source,
+      message: String(message || "").slice(0, 4000),
+      meta: redactValue(meta)
+    };
+    fs.appendFileSync(debugLogPath, `${JSON.stringify(entry)}\n`, "utf8");
+  } catch {
+    // Avoid recursive logging failures.
+  }
+}
+
 const DEFAULT_SETTINGS = {
   provider: "ollama",
   baseUrl: "http://localhost:11434/v1",
@@ -56,11 +118,17 @@ const DEFAULT_SETTINGS = {
   autoManageLocalRuntime: true,
   autoStopMinutes: 10,
   lowResourceMode: false,
-  permissionPreset: "full_local_workspace"
+  helperTaskPreset: "general",
+  permissionPreset: "full_local_workspace",
+  agentProfile: "general"
 };
 
 function isBrokenPipeError(error) {
-  return Boolean(error && (error.code === "EPIPE" || error.errno === -4047));
+  if (!error) return false;
+  const code = String(error.code || "").toUpperCase();
+  const errno = Number(error.errno || 0);
+  const message = String(error.message || "");
+  return code === "EPIPE" || errno === -4047 || /broken pipe|EPIPE/i.test(message);
 }
 
 function guardProcessStream(stream) {
@@ -74,15 +142,63 @@ function guardProcessStream(stream) {
 guardProcessStream(process.stdout);
 guardProcessStream(process.stderr);
 
+function logMainError(context, error) {
+  const message = error instanceof Error ? error.stack || error.message : String(error);
+  try {
+    const logPath = getUserDataPath("main-errors.log");
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${context}: ${message}\n`, "utf8");
+  } catch {
+    // Avoid recursive logging failures.
+  }
+  writeDebugLog("error", context, message);
+}
+
+function installSafeConsole(method) {
+  const original = console[method];
+  if (typeof original !== "function") return;
+  console[method] = (...args) => {
+    const rendered = args
+      .map((arg) => {
+        if (typeof arg === "string") return arg;
+        try {
+          return JSON.stringify(arg);
+        } catch {
+          return String(arg);
+        }
+      })
+      .join(" ");
+    writeDebugLog(method, "main.console", rendered);
+    try {
+      original.apply(console, args);
+    } catch (error) {
+      if (!isBrokenPipeError(error)) {
+        throw error;
+      }
+    }
+  };
+}
+
+installSafeConsole("log");
+installSafeConsole("info");
+installSafeConsole("warn");
+installSafeConsole("error");
+
 process.on("uncaughtException", (error) => {
   if (isBrokenPipeError(error)) return;
-  throw error;
+  logMainError("uncaughtException", error);
+  if (!app.isPackaged) {
+    throw error;
+  }
 });
 
 process.on("unhandledRejection", (reason) => {
   if (isBrokenPipeError(reason)) return;
-  if (reason instanceof Error) throw reason;
-  throw new Error(String(reason));
+  const error = reason instanceof Error ? reason : new Error(String(reason));
+  logMainError("unhandledRejection", error);
+  if (!app.isPackaged) {
+    throw error;
+  }
 });
 
 let workspaceRoot = APP_ROOT;
@@ -95,6 +211,7 @@ let previewRuntime = null;
 let previewProjectRuntime = null;
 let previewBrowserRuntime = null;
 let workspaceWindowActive = true;
+let skillsManager = null;
 const workspaceWatcherState = {
   watcher: null,
   active: false,
@@ -174,6 +291,16 @@ function audit(action, detail = {}) {
     mainWindow.webContents.send("audit:entry", entry);
   }
   return entry;
+}
+
+function notifyWorkspaceRootChanged(root, source = "manual") {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("workspace:rootChanged", {
+      root,
+      source,
+      timestamp: new Date().toISOString()
+    });
+  }
 }
 
 function loadAudit() {
@@ -281,15 +408,24 @@ function saveSettings(input) {
   return next;
 }
 
+function normalizePathForWorkspaceCompare(targetPath) {
+  const resolved = path.normalize(path.resolve(targetPath));
+  if (process.platform === "win32") {
+    return resolved.toLowerCase();
+  }
+  return resolved;
+}
+
 function isWithinWorkspace(targetPath) {
-  const resolved = path.resolve(targetPath);
-  return resolved === workspaceRoot || resolved.startsWith(`${workspaceRoot}${path.sep}`);
+  const resolved = normalizePathForWorkspaceCompare(targetPath);
+  const root = normalizePathForWorkspaceCompare(workspaceRoot);
+  return resolved === root || resolved.startsWith(`${root}${path.sep}`);
 }
 
 function safeResolve(target) {
   const resolved = path.resolve(target);
   if (!isWithinWorkspace(resolved)) {
-    throw new Error("Path is outside current workspace.");
+    throw new Error(`Path is outside current workspace. target=${target} resolved=${resolved} workspace=${workspaceRoot}`);
   }
   return resolved;
 }
@@ -669,7 +805,9 @@ function normalizePreviewEntry(entry) {
 }
 
 function isPathInsideRoot(rootPath, candidatePath) {
-  return candidatePath === rootPath || candidatePath.startsWith(`${rootPath}${path.sep}`);
+  const normalizedRoot = normalizePathForWorkspaceCompare(rootPath);
+  const normalizedCandidate = normalizePathForWorkspaceCompare(candidatePath);
+  return normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(`${normalizedRoot}${path.sep}`);
 }
 
 function resolvePreviewTarget(inputPath, inputEntry) {
@@ -1511,6 +1649,57 @@ async function screenshotPreviewBrowser(payload = {}) {
   };
 }
 
+function sha256ForFile(filePath) {
+  const buffer = fs.readFileSync(filePath);
+  const hash = createHash("sha256").update(buffer).digest("hex");
+  return { hash, buffer };
+}
+
+async function comparePreviewScreenshots(payload = {}) {
+  const baselinePath = path.resolve(String(payload.baselinePath || "").trim());
+  const currentPath = path.resolve(String(payload.currentPath || "").trim());
+  if (!baselinePath || !currentPath) {
+    throw new Error("baselinePath and currentPath are required.");
+  }
+  if (!fs.existsSync(baselinePath)) {
+    throw new Error(`Baseline screenshot not found: ${baselinePath}`);
+  }
+  if (!fs.existsSync(currentPath)) {
+    throw new Error(`Current screenshot not found: ${currentPath}`);
+  }
+  const baselineStats = fs.statSync(baselinePath);
+  const currentStats = fs.statSync(currentPath);
+  if (!baselineStats.isFile() || !currentStats.isFile()) {
+    throw new Error("Screenshot comparison requires file paths.");
+  }
+
+  const baseline = sha256ForFile(baselinePath);
+  const current = sha256ForFile(currentPath);
+  const minLength = Math.min(baseline.buffer.length, current.buffer.length);
+  let matchingBytes = 0;
+  for (let index = 0; index < minLength; index += 1) {
+    if (baseline.buffer[index] === current.buffer[index]) {
+      matchingBytes += 1;
+    }
+  }
+  const byteSimilarity = minLength
+    ? Math.round((matchingBytes / minLength) * 10000) / 100
+    : 0;
+  const result = {
+    baselinePath,
+    currentPath,
+    baselineHash: baseline.hash,
+    currentHash: current.hash,
+    sameHash: baseline.hash === current.hash,
+    baselineBytes: baseline.buffer.length,
+    currentBytes: current.buffer.length,
+    sizeDelta: Math.abs(baseline.buffer.length - current.buffer.length),
+    byteSimilarity
+  };
+  audit("preview.visual_compare", result);
+  return result;
+}
+
 async function readPreviewDomSummary(runtime) {
   return await runtime.page.evaluate(() => {
     const headings = Array.from(document.querySelectorAll("h1,h2,h3"))
@@ -2038,6 +2227,15 @@ const runtimeManager = createRuntimeManager({
   }),
   getWorkspaceWatcherState: () => workspaceWatcherState,
   getWorkspaceIndexState: () => workspaceIndexState
+});
+
+skillsManager = createSkillsManager({
+  audit,
+  getUserDataPath,
+  sourceRoots: [
+    path.resolve(APP_ROOT, "..", "..", ".cache", "skill-sources", "anthropic"),
+    path.resolve(APP_ROOT, "..", "..", ".cache", "skill-sources", "openai")
+  ]
 });
 
 function normalizePolicyPreset(value) {
@@ -2576,13 +2774,23 @@ async function startLlmStream(event, payload) {
   await ensureManagedRuntime(config);
   markRuntimeActivity();
 
+  const sendStreamEvent = (channel, message) => {
+    if (event.sender.isDestroyed()) return false;
+    try {
+      event.sender.send(channel, message);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const controller = new AbortController();
   llmStreams.set(requestId, controller);
 
   try {
     const { response, modelUsed, note } = await openLlmStreamResponse(baseUrl, config, messages, controller.signal);
     if (note) {
-      event.sender.send("llm:status", { requestId, message: note, modelUsed });
+      sendStreamEvent("llm:status", { requestId, message: note, modelUsed });
     }
 
     const reader = response.body.getReader();
@@ -2610,7 +2818,7 @@ async function startLlmStream(event, payload) {
               const chunk = JSON.parse(payloadText);
               const delta = chunk?.choices?.[0]?.delta?.content;
               if (delta) {
-                event.sender.send("llm:chunk", { requestId, delta });
+                sendStreamEvent("llm:chunk", { requestId, delta });
               }
             } catch {
               // Ignore malformed chunks.
@@ -2621,11 +2829,11 @@ async function startLlmStream(event, payload) {
       }
     }
 
-    event.sender.send("llm:done", { requestId });
+    sendStreamEvent("llm:done", { requestId });
     markRuntimeActivity();
     audit("llm.stream.complete", { requestId, requestedModel: config.model, modelUsed, baseUrl });
   } catch (error) {
-    event.sender.send("llm:error", {
+    sendStreamEvent("llm:error", {
       requestId,
       error: error instanceof Error ? error.message : "Unknown stream error"
     });
@@ -2993,14 +3201,44 @@ async function createWindow() {
     await mainWindow.loadFile(path.join(APP_ROOT, "dist", "index.html"));
   }
 
+  writeDebugLog("info", "window", "Main window created", {
+    devUrl: devUrl || "",
+    workspaceRoot,
+    processCwd: process.cwd(),
+    logRoot: resolveDebugLogRoot()
+  });
+
   mainWindow.on("focus", () => {
     workspaceWindowActive = true;
     syncWorkspaceWatcher("window_focus");
+    writeDebugLog("info", "window", "Window focus");
   });
 
   mainWindow.on("blur", () => {
     workspaceWindowActive = false;
     syncWorkspaceWatcher("window_blur");
+    writeDebugLog("info", "window", "Window blur");
+  });
+
+  mainWindow.on("unresponsive", () => {
+    writeDebugLog("error", "window", "Window became unresponsive");
+  });
+
+  mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    const mapped = level === 2 ? "error" : level === 1 ? "warn" : "info";
+    writeDebugLog(mapped, "renderer.console", message, { line, sourceId });
+  });
+
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    writeDebugLog("error", "renderer.crash", "Render process gone", details || {});
+  });
+
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+    writeDebugLog("error", "renderer.load", "Renderer failed to load", {
+      errorCode,
+      errorDescription,
+      validatedURL
+    });
   });
 }
 
@@ -3014,6 +3252,7 @@ registerIpcHandlers({
     workspaceRoot = nextRoot;
   },
   saveWorkspaceRoot,
+  notifyWorkspaceRootChanged,
   stopPreview,
   syncWorkspaceWatcher,
   scheduleWorkspaceIndex,
@@ -3053,6 +3292,7 @@ registerIpcHandlers({
   snapshotPreviewBrowser,
   getPreviewBrowserDiagnostics,
   screenshotPreviewBrowser,
+  comparePreviewScreenshots,
   clickPreviewBrowser,
   typePreviewBrowser,
   pressPreviewBrowser,
@@ -3060,6 +3300,10 @@ registerIpcHandlers({
   closePreviewBrowser,
   setLowResourceMode,
   getRuntimeHealth,
+  getSkillCatalog: () => skillsManager.getCatalog(),
+  refreshSkillCatalog: () => skillsManager.refreshCatalog(),
+  recommendSkills: (payload) => skillsManager.recommend(payload || {}),
+  smokeTestSkills: () => skillsManager.smokeTest(),
   gitStatus,
   gitDiff,
   gitStage,
@@ -3077,10 +3321,14 @@ registerIpcHandlers({
   gitResolveConflict,
   loadAudit,
   getUserDataPath,
+  debugLog: (payload) => {
+    writeDebugLog(payload?.level || "info", payload?.source || "renderer", payload?.message || "", payload?.meta || {});
+  },
   AUDIT_FILE
 });
 
 app.whenReady().then(async () => {
+  writeDebugLog("info", "app", "Electron ready");
   loadWorkspaceRoot();
   syncWorkspaceWatcher("app_ready");
   scheduleWorkspaceIndex("app_ready");
@@ -3094,6 +3342,7 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => {
+  writeDebugLog("info", "app", "All windows closed");
   void stopPreview("app_exit");
   stopWorkspaceWatcher("app_exit");
   if (workspaceIndexTimer) {

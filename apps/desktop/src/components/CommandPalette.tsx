@@ -26,7 +26,8 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
     const tokens = needle.split(/\s+/).filter(Boolean);
     const scored = commands
       .map((command) => {
-        const haystack = command.label.toLowerCase();
+        const label = String(command?.label || "");
+        const haystack = label.toLowerCase();
         let score = 0;
         if (haystack === needle) score += 200;
         if (haystack.startsWith(needle)) score += 140;
@@ -36,7 +37,7 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
           else if (haystack.includes(token)) score += 12;
           else score -= 10;
         }
-        score += Math.max(0, 24 - command.label.length * 0.08);
+        score += Math.max(0, 24 - label.length * 0.08);
         return { command, score };
       })
       .filter((item) => item.score > 0)
@@ -59,9 +60,16 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
   if (!open) return null;
 
   return (
-    <div className="absolute inset-0 z-50 flex items-start justify-center bg-black/55 pt-24">
-      <div className="w-[560px] rounded border border-border bg-panel shadow-xl">
-        <div className="border-b border-border p-2">
+    <div className="command-overlay">
+      <div className="command-surface">
+        <div className="border-b border-white/8 px-3 py-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div>
+              <div className="panel-kicker">Command Palette</div>
+              <div className="panel-subtitle">Jump to files, panels, workspace actions, and model controls.</div>
+            </div>
+            <span className="metric-badge hidden sm:inline-flex">Esc to close</span>
+          </div>
           <Input
             autoFocus
             value={query}
@@ -91,13 +99,11 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
             placeholder="Type a command..."
           />
         </div>
-        <div className="lumen-scroll max-h-80 overflow-auto p-1 text-xs">
+        <div className="lumen-scroll max-h-[420px] overflow-auto p-2 text-xs">
           {filtered.map((command, index) => (
             <button
               key={command.id}
-              className={`flex h-8 w-full items-center rounded px-2 text-left hover:bg-white/5 ${
-                index === activeIndex ? "bg-accent/12 text-accent" : ""
-              }`}
+              className={`command-result ${index === activeIndex ? "active" : ""}`}
               onClick={() => {
                 command.run();
                 onClose();
@@ -106,10 +112,18 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
               }}
               onMouseEnter={() => setActiveIndex(index)}
             >
-              {command.label}
+              <div className="min-w-0">
+                <div className="truncate text-[12px] font-medium text-text">
+                  {command.label.split(":")[0]}
+                </div>
+                {command.label.includes(":") && (
+                  <div className="command-meta truncate">{command.label.slice(command.label.indexOf(":") + 1).trim()}</div>
+                )}
+              </div>
+              <span className="command-meta hidden sm:inline-flex">Enter</span>
             </button>
           ))}
-          {filtered.length === 0 && <div className="p-2 text-muted">No commands</div>}
+          {filtered.length === 0 && <div className="p-3 text-muted">No commands</div>}
         </div>
       </div>
     </div>

@@ -66,6 +66,7 @@ Lumen IDE is a local-first desktop IDE built with Electron + React + TypeScript.
 - Preview Mission Control:
   - browser screenshot capture
   - reusable verification flows (save/run/delete local flow macros)
+  - checkpoint baselines with screenshot compare (baseline vs current hash/similarity)
   - interaction recorder for browser actions + rerun-last-flow shortcut
   - diagnostics panes with DOM summary, console events, and network event feed
   - resilient project-preview fallback to static preview when terminal boot fails
@@ -75,16 +76,20 @@ Lumen IDE is a local-first desktop IDE built with Electron + React + TypeScript.
   - task graph generation upgraded with explicit verify/propose/apply nodes for edit tasks
   - deterministic recovery policy suggestions (retry, inspect scripts, port conflict check, dependency install, compile localization, rollback hint)
 - Compact mode toggle and keyboard shortcuts
+- Focus layout mode + contextual advanced panel toggle for low-noise sessions
 - Command palette upgrades:
   - fuzzy scoring and keyboard navigation (arrow keys + Enter)
   - quick-open file entries generated from the active workspace tree
   - recent workspace switch commands (one-window workspace hopping)
+- Performance diagnostics upgrades:
+  - UI/bootstrap/workspace/panel-switch metric capture
+  - diagnostics performance gates with pass/warn/fail target evaluation
 - Main-process manager extraction:
   - terminal orchestration and command coordinator moved to `electron/managers/terminalManager.cjs`
   - policy/trust evaluation moved to `electron/managers/policyManager.cjs`
   - runtime health + low-resource orchestration moved to `electron/managers/runtimeManager.cjs`
 - Local LLM streaming stability:
-  - local endpoints no longer use artificial stream timeouts
+  - model streaming timeouts disabled by default to prevent long local runs from being cut off
   - localhost endpoint detection hardened for more URL input formats
 - Preview verification macro upgrades:
   - export/import verification flow JSON

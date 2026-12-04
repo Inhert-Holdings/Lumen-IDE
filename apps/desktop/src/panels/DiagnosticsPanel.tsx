@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { UiPerformanceMetric } from "@/state/storeTypes";
+import { useAppStore } from "@/state/useAppStore";
 import type { PreviewBrowserDiagnostics } from "@/types/electron";
 
 type RuntimeHealth = {
@@ -26,6 +28,8 @@ type RuntimeHealth = {
 };
 
 export function DiagnosticsPanel() {
+  const performanceMetrics = useAppStore((state) => state.performanceMetrics);
+  const clearPerformanceMetrics = useAppStore((state) => state.clearPerformanceMetrics);
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
   const [agentMode, setAgentMode] = useState<"manual" | "live_build">("manual");
   const [taskCount, setTaskCount] = useState(0);
@@ -61,10 +65,57 @@ export function DiagnosticsPanel() {
     <div className="lumen-scroll h-full overflow-auto p-2 text-[11px]">
       <div className="mb-2 flex items-center justify-between">
         <div className="text-[11px] uppercase tracking-wide text-muted">Diagnostics</div>
-        <Button onClick={() => void load()}>Refresh</Button>
+        <div className="flex gap-1">
+          <Button onClick={() => clearPerformanceMetrics()}>Clear Perf</Button>
+          <Button onClick={() => void load()}>Refresh</Button>
+        </div>
       </div>
 
       <div className="space-y-2">
+        <div className="rounded border border-border bg-black/20 p-2">
+          <div className="mb-1 flex items-center justify-between">
+            <div className="text-[10px] uppercase text-muted">Performance Gates</div>
+            <div className="text-[10px] text-muted">targets: bootstrap 2200ms, workspace 1600ms, panel 220ms</div>
+          </div>
+          <div className="grid grid-cols-1 gap-2 xl:grid-cols-3">
+            {(
+              [
+                ["app_bootstrap_ms", "App Bootstrap", 2200],
+                ["workspace_open_ms", "Workspace Open", 1600],
+                ["panel_switch_ms", "Panel Switch", 220]
+              ] as Array<[UiPerformanceMetric, string, number]>
+            ).map(([key, label, targetMs]) => {
+              const samples = performanceMetrics[key] || [];
+              const average = samples.length
+                ? Math.round((samples.reduce((sum, value) => sum + value, 0) / samples.length) * 100) / 100
+                : 0;
+              const p95 = samples.length
+                ? [...samples]
+                    .sort((a, b) => a - b)
+                    .at(Math.max(0, Math.ceil(samples.length * 0.95) - 1)) || 0
+                : 0;
+              const gate = p95 <= targetMs ? "pass" : p95 <= targetMs * 1.35 ? "warn" : "fail";
+              return (
+                <div key={key} className="rounded border border-border/80 bg-black/20 p-2">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="text-text">{label}</span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10px] uppercase ${
+                        gate === "pass" ? "border-good/40 text-good" : gate === "warn" ? "border-warn/50 text-warn" : "border-bad/50 text-bad"
+                      }`}
+                    >
+                      {gate}
+                    </span>
+                  </div>
+                  <div>Samples: {samples.length}</div>
+                  <div>Avg: {average}ms</div>
+                  <div>P95: {p95}ms</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="rounded border border-border bg-black/20 p-2">
           <div className="mb-1 text-[10px] uppercase text-muted">Runtime</div>
           <div>Low resource mode: {health?.lowResourceMode ? "on" : "off"}</div>

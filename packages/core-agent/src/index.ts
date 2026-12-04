@@ -308,6 +308,12 @@ export function buildPlan(goal: string, actions: AgentAction[]): string[] {
 }
 
 function phaseForAction(action: AgentAction): AgentPhase {
+  if (
+    action.type === "run_cmd" &&
+    /(test|lint|build|check|verify|compile)/i.test(`${action.command || ""} ${action.reason || ""}`)
+  ) {
+    return "verify";
+  }
   if (action.type === "list_dir" || action.type === "read_file" || action.type === "search_files" || action.type === "git_status") {
     return "scope";
   }
@@ -329,24 +335,56 @@ function labelForAction(action: AgentAction): string {
 }
 
 export function buildTaskGraph(goal: string, actions: AgentAction[]): TaskNode[] {
-  const baseNodes = actions.map((action, index) => ({
-    id: `${index + 1}`,
-    title: labelForAction(action),
-    phase: phaseForAction(action),
-    status: "pending" as TaskStatus,
-    confidence: riskForAction(action),
-    dependsOn: index > 0 ? [`${index}`] : [],
-    detail: action.reason || goal
-  }));
+  const baseNodes: TaskNode[] = [];
+  const phaseTail: Record<"scope" | "execute" | "verify" | "propose", string> = {
+    scope: "",
+    execute: "",
+    verify: "",
+    propose: ""
+  };
+  const actionTailByPriority = () => phaseTail.propose || phaseTail.verify || phaseTail.execute || phaseTail.scope || "";
+
+  for (const [index, action] of actions.entries()) {
+    const phase = phaseForAction(action);
+    let dependsOn: string[] = [];
+    if (phase === "scope") {
+      dependsOn = phaseTail.scope ? [phaseTail.scope] : [];
+    } else if (phase === "execute") {
+      const base = phaseTail.execute || phaseTail.scope;
+      dependsOn = base ? [base] : [];
+    } else if (phase === "verify") {
+      const base = phaseTail.verify || phaseTail.execute || phaseTail.scope;
+      dependsOn = base ? [base] : [];
+    } else if (phase === "propose") {
+      const base = phaseTail.propose || phaseTail.verify || phaseTail.execute || phaseTail.scope;
+      dependsOn = base ? [base] : [];
+    }
+    const id = `${index + 1}`;
+    const node: TaskNode = {
+      id,
+      title: labelForAction(action),
+      phase,
+      status: "pending",
+      confidence: riskForAction(action),
+      dependsOn,
+      detail: action.reason || goal
+    };
+    baseNodes.push(node);
+    if (phase === "scope" || phase === "execute" || phase === "verify" || phase === "propose") {
+      phaseTail[phase] = id;
+    }
+  }
 
   if (!actions.some((action) => action.type === "write_file" || action.type === "delete_file")) {
     return baseNodes;
   }
 
-  const lastId = baseNodes.length ? baseNodes[baseNodes.length - 1].id : "0";
+  const lastId = actionTailByPriority() || "0";
   const verifyId = `${baseNodes.length + 1}`;
-  const proposeId = `${baseNodes.length + 2}`;
-  const applyId = `${baseNodes.length + 3}`;
+  const recoverId = `${baseNodes.length + 2}`;
+  const proposeId = `${baseNodes.length + 3}`;
+  const applyId = `${baseNodes.length + 4}`;
+  const summarizeId = `${baseNodes.length + 5}`;
 
   return [
     ...baseNodes,
@@ -360,12 +398,21 @@ export function buildTaskGraph(goal: string, actions: AgentAction[]): TaskNode[]
       detail: "Validate proposed changes before apply."
     },
     {
+      id: recoverId,
+      title: "Run deterministic recovery path(s)",
+      phase: "recover",
+      status: "pending",
+      confidence: "uncertain",
+      dependsOn: [verifyId],
+      detail: "Retry, inspect scripts/ports/deps, then re-run failing command."
+    },
+    {
       id: proposeId,
       title: "Review diff proposal",
       phase: "propose",
       status: "pending",
       confidence: "likely",
-      dependsOn: [verifyId],
+      dependsOn: [recoverId],
       detail: "Confirm file/hunk selection."
     },
     {
@@ -376,6 +423,15 @@ export function buildTaskGraph(goal: string, actions: AgentAction[]): TaskNode[]
       confidence: "uncertain",
       dependsOn: [proposeId],
       detail: "Write only after explicit approval."
+    },
+    {
+      id: summarizeId,
+      title: "Summarize run and next action",
+      phase: "summarize",
+      status: "pending",
+      confidence: "likely",
+      dependsOn: [applyId],
+      detail: "Capture outcome, blockers, and follow-up."
     }
   ];
 }
@@ -390,6 +446,28 @@ function extractCompileLocation(rawText: string): { filePath: string; line: numb
   );
   if (!match?.[1]) return null;
   return { filePath: match[1], line: Number(match[2] || 0) };
+}
+
+function extractMissingPythonModule(rawText: string): string {
+  const missingImport = rawText.match(/no module named ['"]?([a-zA-Z0-9_.-]+)['"]?/i)?.[1];
+  return String(missingImport || "").trim();
+}
+
+function extractPortFromFailure(rawText: string): string {
+  const fromEaddr = rawText.match(/(?:eaddrinuse|address already in use)[^\d]*(\d{2,5})/i)?.[1];
+  if (fromEaddr) return fromEaddr;
+  const fromUrl = rawText.match(/localhost:(\d{2,5})/i)?.[1];
+  if (fromUrl) return fromUrl;
+  return "";
+}
+
+function recoveryPriority(policy: RecoveryPolicy): number {
+  if (policy === "retry_same_command") return 1;
+  if (policy === "inspect_scripts") return 2;
+  if (policy === "inspect_port_conflict") return 3;
+  if (policy === "install_dependencies") return 4;
+  if (policy === "localize_compile_error") return 5;
+  return 6;
 }
 
 export function deriveRecoverySuggestions(input: {
@@ -424,6 +502,7 @@ export function deriveRecoverySuggestions(input: {
   }
 
   if (failure.includes("eaddrinuse") || failure.includes("address already in use")) {
+    const port = extractPortFromFailure(raw);
     suggestions.push({
       policy: "inspect_port_conflict",
       reason: "Check listening ports before restarting preview.",
@@ -431,7 +510,7 @@ export function deriveRecoverySuggestions(input: {
       blocker: "Port conflict",
       action: {
         type: "run_cmd",
-        command: "netstat -ano | findstr LISTENING",
+        command: port ? `netstat -ano | findstr :${port}` : "netstat -ano | findstr LISTENING",
         reason: "Recovery inspect listening ports"
       }
     });
@@ -444,6 +523,35 @@ export function deriveRecoverySuggestions(input: {
       confidence: "uncertain",
       blocker: "Missing dependency/toolchain",
       action: { type: "run_cmd", command: "pnpm install", reason: "Recovery install dependencies" }
+    });
+  }
+
+  const missingPythonModule = extractMissingPythonModule(raw);
+  if (missingPythonModule && failure.includes("no module named")) {
+    suggestions.push({
+      policy: "install_dependencies",
+      reason: `Install missing Python module "${missingPythonModule}" before rerun.`,
+      confidence: "likely",
+      blocker: "Missing Python dependency",
+      action: {
+        type: "run_cmd",
+        command: `python -m pip install ${missingPythonModule}`,
+        reason: "Recovery install missing Python dependency"
+      }
+    });
+  }
+
+  if (
+    input.failedAction.type === "run_cmd" &&
+    /(pnpm|npm|yarn)\s+(run\s+)?(dev|build|start|test|lint)/i.test(input.failedAction.command || "") &&
+    !failure.includes("missing script")
+  ) {
+    suggestions.push({
+      policy: "inspect_scripts",
+      reason: "Inspect package scripts to find a safer command fallback.",
+      confidence: "likely",
+      blocker: "Command script mismatch",
+      action: { type: "read_file", path: "package.json", reason: "Recovery inspect package scripts" }
     });
   }
 
@@ -468,7 +576,21 @@ export function deriveRecoverySuggestions(input: {
     });
   }
 
-  return suggestions;
+  const deduped = new Map<string, RecoverySuggestion>();
+  for (const suggestion of suggestions) {
+    const key = [
+      suggestion.policy,
+      suggestion.action?.type || "",
+      suggestion.action?.command || "",
+      suggestion.filePath || ""
+    ].join("::");
+    if (!deduped.has(key)) {
+      deduped.set(key, suggestion);
+    }
+  }
+  return Array.from(deduped.values()).sort(
+    (a, b) => recoveryPriority(a.policy) - recoveryPriority(b.policy)
+  );
 }
 
 export function permissionForAction(action: AgentAction): PermissionRequirement {
@@ -550,6 +672,37 @@ export function extractActionsFromText(text: string): AgentAction[] {
   return parsed.map(validateAction);
 }
 
+function parseActionContentEnvelope(content: unknown): string | null {
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    if (!trimmed || trimmed === "[object Object]") return null;
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed && typeof parsed === "object") {
+        const candidate = parsed as Record<string, unknown>;
+        const nested = candidate.content;
+        if (typeof nested === "string") return nested.trimEnd();
+        if (nested && typeof nested === "object") {
+          const nestedCandidate = nested as Record<string, unknown>;
+          if (typeof nestedCandidate.content === "string") return nestedCandidate.content.trimEnd();
+        }
+      }
+    } catch {
+      return trimmed;
+    }
+    return trimmed;
+  }
+
+  if (!content || typeof content !== "object") return null;
+  const candidate = content as Record<string, unknown>;
+  if (typeof candidate.content === "string") return candidate.content.trimEnd();
+  if (candidate.content && typeof candidate.content === "object") {
+    const nested = candidate.content as Record<string, unknown>;
+    if (typeof nested.content === "string") return nested.content.trimEnd();
+  }
+  return null;
+}
+
 function validateAction(action: unknown): AgentAction {
   if (!action || typeof action !== "object") {
     throw new Error("Invalid action entry.");
@@ -594,7 +747,7 @@ function validateAction(action: unknown): AgentAction {
     reason: typeof candidate.reason === "string" ? candidate.reason : "",
     path: typeof candidate.path === "string" ? candidate.path : undefined,
     query: typeof candidate.query === "string" ? candidate.query : undefined,
-    content: typeof candidate.content === "string" ? candidate.content : undefined,
+    content: parseActionContentEnvelope(candidate.content) || undefined,
     command: typeof candidate.command === "string" ? candidate.command : undefined,
     message: typeof candidate.message === "string" ? candidate.message : undefined,
     branch: typeof candidate.branch === "string" ? candidate.branch : undefined,

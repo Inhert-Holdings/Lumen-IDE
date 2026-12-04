@@ -9,6 +9,7 @@ import type {
   PreviewBrowserDiagnostics,
   PreviewPickedSelector,
   PreviewScreenshot,
+  PreviewScreenshotCompare,
   PreviewSnapshot,
   PreviewStatus,
   ProjectInspection
@@ -44,6 +45,13 @@ type VerificationFlow = {
 };
 
 const VERIFICATION_FLOWS_KEY = "lumen.preview.verificationFlows.v2";
+const CHECKPOINT_BASELINES_KEY = "lumen.preview.checkpointBaselines.v1";
+
+type CheckpointBaseline = {
+  label: string;
+  path: string;
+  updatedAt: string;
+};
 
 const EMPTY_INSPECTION: ProjectInspection = {
   rootPath: "",
@@ -143,8 +151,38 @@ function saveVerificationFlows(flows: VerificationFlow[]) {
   }
 }
 
+function loadCheckpointBaselines(): Record<string, CheckpointBaseline> {
+  try {
+    const raw = localStorage.getItem(CHECKPOINT_BASELINES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, CheckpointBaseline>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const output: Record<string, CheckpointBaseline> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== "object") continue;
+      if (typeof value.path !== "string") continue;
+      output[key] = {
+        label: value.label || key,
+        path: value.path,
+        updatedAt: value.updatedAt || new Date().toISOString()
+      };
+    }
+    return output;
+  } catch {
+    return {};
+  }
+}
+
+function saveCheckpointBaselines(baselines: Record<string, CheckpointBaseline>) {
+  try {
+    localStorage.setItem(CHECKPOINT_BASELINES_KEY, JSON.stringify(baselines));
+  } catch {
+    // Ignore local storage errors.
+  }
+}
+
 function normalizeCheckpointLabel(label: string) {
-  const trimmed = label.trim();
+  const trimmed = String(label || "").trim();
   if (!trimmed) return "checkpoint";
   return trimmed
     .toLowerCase()
@@ -195,6 +233,10 @@ export function PreviewPanel() {
   const [checkpointLabel, setCheckpointLabel] = useState("checkpoint");
   const [snapshot, setSnapshot] = useState<PreviewSnapshot>(EMPTY_SNAPSHOT);
   const [lastScreenshot, setLastScreenshot] = useState<PreviewScreenshot | null>(null);
+  const [checkpointBaselines, setCheckpointBaselines] = useState<Record<string, CheckpointBaseline>>({});
+  const [lastCheckpointCompare, setLastCheckpointCompare] = useState<
+    (PreviewScreenshotCompare & { label: string }) | null
+  >(null);
   const [diagnostics, setDiagnostics] = useState<PreviewBrowserDiagnostics>(EMPTY_DIAGNOSTICS);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [diagnosticsStatus, setDiagnosticsStatus] = useState("");
@@ -322,6 +364,7 @@ export function PreviewPanel() {
     if (stored.length) {
       setSelectedFlowId(stored[0].id);
     }
+    setCheckpointBaselines(loadCheckpointBaselines());
   }, []);
 
   useEffect(() => {
@@ -564,6 +607,25 @@ export function PreviewPanel() {
     saveVerificationFlows(nextFlows);
   };
 
+  const persistCheckpointBaselines = (next: Record<string, CheckpointBaseline>) => {
+    setCheckpointBaselines(next);
+    saveCheckpointBaselines(next);
+  };
+
+  const setCheckpointBaseline = (labelInput: string, screenshotPath: string) => {
+    const label = normalizeCheckpointLabel(labelInput);
+    const next = {
+      ...checkpointBaselines,
+      [label]: {
+        label,
+        path: screenshotPath,
+        updatedAt: new Date().toISOString()
+      }
+    };
+    persistCheckpointBaselines(next);
+    return label;
+  };
+
   const addFlowStep = (type: VerificationStep["type"]) => {
     const step: VerificationStep = {
       id: makeFlowId(),
@@ -583,7 +645,7 @@ export function PreviewPanel() {
       step.expected = assertionValue.trim();
     }
     if (type === "checkpoint") {
-      step.label = checkpointLabel.trim() || "checkpoint";
+      step.label = normalizeCheckpointLabel(checkpointLabel);
     }
     setFlowSteps((current) => [...current, step]);
   };
@@ -650,6 +712,7 @@ export function PreviewPanel() {
     recordPreviewTimeline("Verification flow started", `${flow.name} (${flow.steps.length} steps)`, "running");
     try {
       let latestSnapshot: PreviewSnapshot = EMPTY_SNAPSHOT;
+      const workingBaselines: Record<string, CheckpointBaseline> = { ...checkpointBaselines };
       for (const [index, step] of flow.steps.entries()) {
         setFlowStatus(`Step ${index + 1}/${flow.steps.length}: ${describeStep(step)}`);
         if (step.type === "connect") {
@@ -670,13 +733,38 @@ export function PreviewPanel() {
           continue;
         }
         if (step.type === "checkpoint") {
-          const fileName = `checkpoint-${normalizeCheckpointLabel(step.label || "checkpoint")}-${Date.now()}.png`;
+          const label = normalizeCheckpointLabel(step.label || "checkpoint");
+          const fileName = `checkpoint-${label}-${Date.now()}.png`;
           const shot = await window.lumen.preview.browserScreenshot({
             url: step.url || activeUrl || undefined,
             fullPage: true,
             fileName
           });
           setLastScreenshot(shot);
+          const baseline = workingBaselines[label];
+          if (!baseline?.path) {
+            const created = {
+              label,
+              path: shot.path,
+              updatedAt: new Date().toISOString()
+            };
+            workingBaselines[label] = created;
+            persistCheckpointBaselines({ ...workingBaselines });
+            setFlowStatus(`Checkpoint "${label}" baseline created.`);
+            recordPreviewTimeline("Checkpoint baseline created", `${label} -> ${shot.path}`);
+            continue;
+          }
+          const comparison = await window.lumen.preview.compareScreenshots({
+            baselinePath: baseline.path,
+            currentPath: shot.path
+          });
+          setLastCheckpointCompare({ ...comparison, label });
+          if (!comparison.sameHash) {
+            throw new Error(
+              `Checkpoint "${label}" mismatch. Similarity ${comparison.byteSimilarity}% (baseline: ${baseline.path}, current: ${shot.path}).`
+            );
+          }
+          recordPreviewTimeline("Checkpoint matched", `${label} (${comparison.byteSimilarity}% similarity)`);
           continue;
         }
         if (step.type === "click") {
@@ -714,7 +802,7 @@ export function PreviewPanel() {
             latestSnapshot = await window.lumen.preview.browserSnapshot();
             setSnapshot(latestSnapshot);
           }
-          if (!latestSnapshot.text.toLowerCase().includes(expected.toLowerCase())) {
+          if (!String(latestSnapshot.text || "").toLowerCase().includes(expected.toLowerCase())) {
             throw new Error(`Assertion failed: text "${expected}" not found in snapshot.`);
           }
           continue;
@@ -1106,6 +1194,41 @@ export function PreviewPanel() {
                 placeholder="homepage-loaded"
               />
             </label>
+          </div>
+          <div className="mt-2 rounded border border-border bg-black/25 p-2">
+            <div className="mb-1 text-[10px] uppercase text-muted">Visual Checkpoints</div>
+            <div className="mb-2 text-[11px] text-muted">Saved baselines: {Object.keys(checkpointBaselines).length}</div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                onClick={() => {
+                  if (!lastScreenshot?.path) return;
+                  const label = setCheckpointBaseline(checkpointLabel, lastScreenshot.path);
+                  setFlowStatus(`Baseline set for "${label}".`);
+                }}
+                disabled={!lastScreenshot?.path}
+              >
+                Set Baseline
+              </Button>
+              <Button
+                onClick={() => {
+                  const label = normalizeCheckpointLabel(checkpointLabel);
+                  if (!checkpointBaselines[label]) return;
+                  const next = { ...checkpointBaselines };
+                  delete next[label];
+                  persistCheckpointBaselines(next);
+                  setFlowStatus(`Removed baseline "${label}".`);
+                }}
+                disabled={!checkpointBaselines[normalizeCheckpointLabel(checkpointLabel)]}
+              >
+                Clear Baseline
+              </Button>
+            </div>
+            {lastCheckpointCompare && (
+              <div className="mt-2 text-[11px] text-muted">
+                Last compare "{lastCheckpointCompare.label}":{" "}
+                {lastCheckpointCompare.sameHash ? "match" : "mismatch"} · {lastCheckpointCompare.byteSimilarity}% similarity
+              </div>
+            )}
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button onClick={() => addFlowStep("connect")} disabled={busy || !activeUrl}>

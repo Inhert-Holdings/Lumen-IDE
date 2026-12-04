@@ -41,15 +41,13 @@ function NodeItem({
     return (
       <button
         style={indent}
-        className={`flex h-6 w-full items-center gap-1 text-left text-[11px] hover:bg-white/5 ${
-          selectedPath === node.path ? "bg-accent/20 text-accent" : "text-text"
-        }`}
+        className={`tree-item text-left text-[11px] ${selectedPath === node.path ? "active" : ""}`}
         onClick={() => {
           onSelect(node.path);
           onOpenFile(node.path);
         }}
       >
-        <span className="text-muted">•</span>
+        <span className="tree-icon">•</span>
         <span className="truncate">{node.name}</span>
       </button>
     );
@@ -59,15 +57,13 @@ function NodeItem({
     <div>
       <button
         style={indent}
-        className={`flex h-6 w-full items-center gap-1 text-left text-[11px] hover:bg-white/5 ${
-          selectedPath === node.path ? "bg-accent/20 text-accent" : "text-text"
-        }`}
+        className={`tree-item text-left text-[11px] ${selectedPath === node.path ? "active" : ""}`}
         onClick={() => {
           onSelect(node.path);
           setExpanded((value) => !value);
         }}
       >
-        <span className="w-3 text-muted">{expanded ? "▾" : "▸"}</span>
+        <span className="tree-icon">{expanded ? "▾" : "▸"}</span>
         <span className="truncate">{node.name}</span>
       </button>
       {expanded &&
@@ -139,27 +135,28 @@ export function ExplorerPanel({ refreshTree, openFile }: ExplorerPanelProps) {
   };
 
   return (
-    <div className="flex h-full flex-col border-r border-border bg-panel/80">
-      <div className="border-b border-border px-2 py-1.5">
-        <div className="mb-1 flex items-center justify-between">
-          <div>
-            <div className="text-[11px] uppercase tracking-[0.18em] text-muted">Explorer</div>
-            <div className="max-w-[180px] truncate text-[12px] text-text">{selectedNode?.name || "Workspace"}</div>
+    <div className="panel-surface border-r border-white/5">
+      <div className="panel-header">
+        <div className="mb-2 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="panel-kicker">Explorer</div>
+            <div className="panel-title truncate">{selectedNode?.name || "Workspace"}</div>
+            <div className="panel-subtitle truncate">{selectedNode ? selectedNode.path : workspaceRoot || "Open a folder to begin"}</div>
           </div>
-          <div className="text-[11px] text-muted">{selectedNode?.type || "dir"}</div>
+          <div className="metric-badge">{selectedNode?.type || "dir"}</div>
         </div>
-        <div className="flex items-center gap-1">
-          <Button onClick={createFile}>+F</Button>
-          <Button onClick={createFolder}>+D</Button>
-          <Button onClick={renamePath}>Ren</Button>
-          <Button onClick={deletePath}>Del</Button>
-          <Button onClick={() => void refreshTree()}>↻</Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button onClick={createFile}>File</Button>
+          <Button onClick={createFolder}>Folder</Button>
+          <Button onClick={renamePath}>Rename</Button>
+          <Button onClick={deletePath}>Delete</Button>
+          <Button onClick={() => void refreshTree()}>Refresh</Button>
         </div>
       </div>
-      <div className="border-b border-border px-2 py-1.5 text-[11px] text-muted">
-        <div className="truncate">{workspaceRoot || "No folder"}</div>
+      <div className="border-b border-white/5 px-3 py-2">
+        <div className="panel-path truncate">{workspaceRoot || "No folder open"}</div>
       </div>
-      <div className="lumen-scroll flex-1 overflow-auto py-1">
+      <div className="lumen-scroll flex-1 overflow-auto px-2 py-2">
         {tree ? (
           <NodeItem
             node={tree}
@@ -169,7 +166,10 @@ export function ExplorerPanel({ refreshTree, openFile }: ExplorerPanelProps) {
             onOpenFile={openFile}
           />
         ) : (
-          <div className="px-2 py-3 text-xs text-muted">Open a folder to begin.</div>
+          <div className="panel-empty px-2 py-3 text-xs">
+            <div className="text-[13px] text-text">No workspace open</div>
+            <div className="text-[11px] text-muted">Open a folder and the file tree will appear here.</div>
+          </div>
         )}
       </div>
     </div>

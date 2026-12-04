@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/state/useAppStore";
 
 function languageForPath(filePath: string) {
-  const lower = filePath.toLowerCase();
+  const lower = String(filePath || "").toLowerCase();
   if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "typescript";
   if (lower.endsWith(".js") || lower.endsWith(".jsx")) return "javascript";
   if (lower.endsWith(".json")) return "json";
@@ -30,39 +30,36 @@ export function EditorPanel({ saveActiveTab }: EditorPanelProps) {
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || null;
 
   return (
-    <div className="flex h-full flex-col bg-[#0f1520]/70">
-      <div className="border-b border-border px-2 py-1.5">
-        <div className="mb-1.5 flex items-center justify-between gap-3">
+    <div className="panel-surface">
+      <div className="panel-header">
+        <div className="mb-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-muted">Editor</div>
-            <div className="truncate text-[12px] text-text">{activeTab?.path || "Open a file from Explorer"}</div>
+            <div className="panel-kicker">Editor</div>
+            <div className="panel-title truncate">{activeTab?.name || "Open a file from Explorer"}</div>
+            <div className="panel-subtitle truncate">{activeTab?.path || "Use the Explorer to open a file into the editor."}</div>
           </div>
           <div className="flex items-center gap-2">
             {activeTab && (
-              <span className={`shell-pill ${activeTab.dirty ? "text-warn" : "text-muted"}`}>
+              <span className={`metric-badge ${activeTab.dirty ? "text-warn" : ""}`}>
                 {activeTab.dirty ? "Unsaved" : "Saved"}
               </span>
             )}
-            <Button className="ml-0" onClick={() => void saveActiveTab()}>
+            <Button onClick={() => void saveActiveTab()} disabled={!activeTab}>
               Save
             </Button>
           </div>
         </div>
-        <div className="lumen-scroll flex min-w-0 gap-1 overflow-x-auto">
+        <div className="tab-strip lumen-scroll">
           {tabs.map((tab) => (
             <button
               key={tab.id}
-              className={`group flex h-7 items-center gap-2 rounded border px-2 text-[11px] transition ${
-                tab.id === activeTabId
-                  ? "border-accent/40 bg-accent/10 text-accent"
-                  : "border-transparent bg-black/20 text-muted hover:text-text"
-              }`}
+              className={`panel-tab group text-[11px] ${tab.id === activeTabId ? "active" : ""}`}
               onClick={() => setActiveTab(tab.id)}
             >
               <span className="truncate max-w-[180px]">{tab.name}</span>
               <span className={`${tab.dirty ? "text-warn" : "text-muted"}`}>{tab.dirty ? "●" : ""}</span>
               <span
-                className="hidden text-[10px] text-muted group-hover:inline"
+                className="panel-tab-close hidden group-hover:inline"
                 onClick={(event) => {
                   event.stopPropagation();
                   closeTab(tab.id);
@@ -75,7 +72,7 @@ export function EditorPanel({ saveActiveTab }: EditorPanelProps) {
         </div>
       </div>
 
-      <div className="flex-1 overflow-hidden">
+      <div className="flex-1 overflow-hidden bg-[#0b1018]">
         {activeTab ? (
           <MonacoEditor
             height="100%"
@@ -84,15 +81,19 @@ export function EditorPanel({ saveActiveTab }: EditorPanelProps) {
             theme="vs-dark"
             options={{
               fontSize: 12,
+              lineHeight: 19,
               minimap: { enabled: false },
               wordWrap: "on",
               automaticLayout: true,
-              tabSize: 2
+              tabSize: 2,
+              smoothScrolling: true,
+              scrollBeyondLastLine: false,
+              padding: { top: 14 }
             }}
             onChange={(next) => updateTab(activeTab.id, next ?? "", true)}
           />
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted">
+          <div className="panel-empty">
             <div className="text-[13px] text-text">No file selected</div>
             <div className="text-[11px]">Use the Explorer on the left to open a file.</div>
           </div>

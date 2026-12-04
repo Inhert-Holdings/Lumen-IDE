@@ -5,6 +5,11 @@ contextBridge.exposeInMainWorld("lumen", {
     getRoot: () => ipcRenderer.invoke("workspace:getRoot"),
     openFolder: () => ipcRenderer.invoke("workspace:openFolder"),
     setRoot: (payload) => ipcRenderer.invoke("workspace:setRoot", payload),
+    onRootChanged: (listener) => {
+      const wrapped = (_event, payload) => listener(payload);
+      ipcRenderer.on("workspace:rootChanged", wrapped);
+      return () => ipcRenderer.removeListener("workspace:rootChanged", wrapped);
+    },
     list: (payload) => ipcRenderer.invoke("files:list", payload),
     read: (payload) => ipcRenderer.invoke("files:read", payload),
     write: (payload) => ipcRenderer.invoke("files:write", payload),
@@ -99,6 +104,7 @@ contextBridge.exposeInMainWorld("lumen", {
     browserSnapshot: (payload) => ipcRenderer.invoke("preview:browserSnapshot", payload),
     browserDiagnostics: (payload) => ipcRenderer.invoke("preview:browserDiagnostics", payload),
     browserScreenshot: (payload) => ipcRenderer.invoke("preview:browserScreenshot", payload),
+    compareScreenshots: (payload) => ipcRenderer.invoke("preview:compareScreenshots", payload),
     browserClick: (payload) => ipcRenderer.invoke("preview:browserClick", payload),
     browserType: (payload) => ipcRenderer.invoke("preview:browserType", payload),
     browserPress: (payload) => ipcRenderer.invoke("preview:browserPress", payload),
@@ -108,6 +114,15 @@ contextBridge.exposeInMainWorld("lumen", {
   runtime: {
     setLowResourceMode: (payload) => ipcRenderer.invoke("runtime:setLowResourceMode", payload),
     getHealth: () => ipcRenderer.invoke("runtime:getHealth")
+  },
+  skills: {
+    list: () => ipcRenderer.invoke("skills:list"),
+    refresh: () => ipcRenderer.invoke("skills:refresh"),
+    recommend: (payload) => ipcRenderer.invoke("skills:recommend", payload),
+    smokeTest: () => ipcRenderer.invoke("skills:smokeTest")
+  },
+  debug: {
+    log: (payload) => ipcRenderer.invoke("debug:log", payload)
   },
   audit: {
     list: () => ipcRenderer.invoke("audit:list"),

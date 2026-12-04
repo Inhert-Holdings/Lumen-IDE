@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { LM_STUDIO_PRESET, OLLAMA_PRESET, type LlmConfig, type Provider } from "@lumen/llm-client";
+import { LM_STUDIO_PRESET, NEMO_CLAW_PRESET, OLLAMA_PRESET, type LlmConfig, type Provider } from "@lumen/llm-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/state/useAppStore";
@@ -57,6 +57,16 @@ export function SettingsPanel() {
       helperBaseUrl: base.baseUrl,
       helperModel: preset === "lmstudio" ? "Qwen2.5-Coder-1.5B-Instruct" : "qwen2.5-coder:1.5b",
       helperApiKey: ""
+    }));
+  };
+
+  const applyNemoClawPreset = () => {
+    setDraft((prev) => ({
+      ...prev,
+      ...NEMO_CLAW_PRESET,
+      recentModels: Array.from(new Set([NEMO_CLAW_PRESET.model || prev.model, ...prev.recentModels].filter(Boolean))).slice(0, 20),
+      helperRecentModels: Array.from(new Set([NEMO_CLAW_PRESET.helperModel || prev.helperModel, ...prev.helperRecentModels].filter(Boolean))).slice(0, 20),
+      helperTaskPreset: "terminal_first"
     }));
   };
 
@@ -203,6 +213,7 @@ export function SettingsPanel() {
         <div className="flex gap-1">
           <Button onClick={() => applyPreset("main", "lmstudio")}>LM Studio</Button>
           <Button onClick={() => applyPreset("main", "ollama")}>Ollama</Button>
+          <Button onClick={applyNemoClawPreset}>NemoClaw</Button>
         </div>
       </div>
 
@@ -293,6 +304,23 @@ export function SettingsPanel() {
           </label>
 
           <label className="mt-2 block">
+            <div className="mb-1 text-muted">Helper Task Preset</div>
+            <select
+              className="h-8 w-full rounded border border-border bg-black/20 px-2"
+              value={draft.helperTaskPreset}
+              onChange={(event) =>
+                setDraft((prev) => ({ ...prev, helperTaskPreset: event.target.value as LlmConfig["helperTaskPreset"] }))
+              }
+            >
+              <option value="general">General</option>
+              <option value="terminal_first">Terminal First</option>
+              <option value="browser_first">Browser First</option>
+              <option value="repo_first">Repo First</option>
+              <option value="transcript_first">Transcript First</option>
+            </select>
+          </label>
+
+          <label className="mt-2 block">
             <div className="mb-1 text-muted">Helper Model Picker</div>
             <Input
               list="lumen-helper-models"
@@ -342,7 +370,11 @@ export function SettingsPanel() {
           )}
 
           <div className="mt-2 text-[11px] text-muted">
-            Recommended lightweight helper: `qwen2.5-coder:1.5b`
+            Recommended lightweight helper: `tinyllama:1.1b` for NemoClaw or `qwen2.5-coder:1.5b` for broader helper work
+          </div>
+
+          <div className="mt-2 rounded border border-border/70 bg-black/25 p-2 text-[11px] text-muted">
+            NemoClaw keeps the agent local-first, policy-gated, and skill-aware. It changes model routing and prompt policy together.
           </div>
 
           <div className="mt-2 flex gap-2">
@@ -389,6 +421,18 @@ export function SettingsPanel() {
               <option value="git_operator">Git Operator</option>
               <option value="full_local_workspace">Full Local Workspace</option>
               <option value="trusted_workspace_profile">Trusted Workspace Profile</option>
+            </select>
+          </label>
+
+          <label className="mt-2 block">
+            <div className="mb-1 text-muted">Agent Skill Profile</div>
+            <select
+              className="h-8 w-full rounded border border-border bg-black/20 px-2"
+              value={draft.agentProfile}
+              onChange={(event) => setDraft((prev) => ({ ...prev, agentProfile: event.target.value as LlmConfig["agentProfile"] }))}
+            >
+              <option value="general">General</option>
+              <option value="nemoclaw">NemoClaw</option>
             </select>
           </label>
 

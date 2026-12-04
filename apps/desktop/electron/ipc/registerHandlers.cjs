@@ -7,6 +7,7 @@ function registerIpcHandlers(deps) {
     getWorkspaceRoot,
     setWorkspaceRoot,
     saveWorkspaceRoot,
+    notifyWorkspaceRootChanged,
     stopPreview,
     syncWorkspaceWatcher,
     scheduleWorkspaceIndex,
@@ -46,6 +47,7 @@ function registerIpcHandlers(deps) {
     snapshotPreviewBrowser,
     getPreviewBrowserDiagnostics,
     screenshotPreviewBrowser,
+    comparePreviewScreenshots,
     clickPreviewBrowser,
     typePreviewBrowser,
     pressPreviewBrowser,
@@ -53,6 +55,10 @@ function registerIpcHandlers(deps) {
     closePreviewBrowser,
     setLowResourceMode,
     getRuntimeHealth,
+    getSkillCatalog,
+    refreshSkillCatalog,
+    recommendSkills,
+    smokeTestSkills,
     gitStatus,
     gitDiff,
     gitStage,
@@ -70,12 +76,14 @@ function registerIpcHandlers(deps) {
     gitResolveConflict,
     loadAudit,
     getUserDataPath,
+    debugLog,
     AUDIT_FILE
   } = deps;
 
   async function switchWorkspaceRoot(nextRoot, source = "manual") {
     setWorkspaceRoot(nextRoot);
     saveWorkspaceRoot(nextRoot);
+    notifyWorkspaceRootChanged(nextRoot, source);
     await stopPreview("workspace_changed");
     syncWorkspaceWatcher("workspace_changed");
     scheduleWorkspaceIndex("workspace_changed");
@@ -84,6 +92,23 @@ function registerIpcHandlers(deps) {
     for (const terminalId of Array.from(terminals.keys())) {
       killTerminal(terminalId);
     }
+  }
+
+  function normalizePathForCompare(value) {
+    const resolved = path.resolve(String(value || ""));
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+
+  async function syncWorkspaceForAbsolutePreviewPath(rawPath, source) {
+    const candidateRaw = String(rawPath || "").trim();
+    if (!candidateRaw || !path.isAbsolute(candidateRaw)) return;
+    const candidate = path.resolve(candidateRaw);
+    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isDirectory()) return;
+    const currentRoot = normalizePathForCompare(getWorkspaceRoot());
+    const nextRoot = normalizePathForCompare(candidate);
+    const insideCurrent = nextRoot === currentRoot || nextRoot.startsWith(`${currentRoot}${path.sep}`);
+    if (insideCurrent) return;
+    await switchWorkspaceRoot(candidate, source);
   }
 
   ipcMain.handle("workspace:getRoot", async () => ({ root: getWorkspaceRoot() }));
@@ -190,11 +215,13 @@ function registerIpcHandlers(deps) {
   ipcMain.handle("preview:status", async () => getPreviewStatus());
   ipcMain.handle("preview:start", async (_event, payload) => {
     const normalized = payload || {};
+    await syncWorkspaceForAbsolutePreviewPath(normalized.path, "preview_start");
     enforceAgentPolicy(normalized, "preview_start", normalized.command || "");
     return startPreviewServer(normalized);
   });
   ipcMain.handle("preview:startProject", async (_event, payload) => {
     const normalized = payload || {};
+    await syncWorkspaceForAbsolutePreviewPath(normalized.path, "preview_start_project");
     enforceAgentPolicy(normalized, "preview_start", normalized.command || "");
     return startPreviewProject(normalized);
   });
@@ -219,6 +246,11 @@ function registerIpcHandlers(deps) {
     enforceAgentPolicy(normalized, "preview_screenshot");
     return screenshotPreviewBrowser(normalized);
   });
+  ipcMain.handle("preview:compareScreenshots", async (_event, payload) => {
+    const normalized = payload || {};
+    enforceAgentPolicy(normalized, "preview_screenshot");
+    return comparePreviewScreenshots(normalized);
+  });
   ipcMain.handle("preview:browserClick", async (_event, payload) => {
     const normalized = payload || {};
     enforceAgentPolicy(normalized, "preview_click");
@@ -242,6 +274,10 @@ function registerIpcHandlers(deps) {
   ipcMain.handle("preview:browserClose", async () => closePreviewBrowser("manual"));
   ipcMain.handle("runtime:setLowResourceMode", async (_event, payload) => setLowResourceMode(Boolean(payload?.enabled)));
   ipcMain.handle("runtime:getHealth", async () => getRuntimeHealth());
+  ipcMain.handle("skills:list", async () => getSkillCatalog());
+  ipcMain.handle("skills:refresh", async () => refreshSkillCatalog());
+  ipcMain.handle("skills:recommend", async (_event, payload) => recommendSkills(payload || {}));
+  ipcMain.handle("skills:smokeTest", async () => smokeTestSkills());
 
   ipcMain.handle("git:status", async () => gitStatus());
   ipcMain.handle("git:diff", async (_event, payload) => gitDiff(payload?.path || "", Boolean(payload?.staged)));
@@ -266,6 +302,18 @@ function registerIpcHandlers(deps) {
     const auditPath = getUserDataPath(AUDIT_FILE);
     if (fs.existsSync(auditPath)) fs.rmSync(auditPath, { force: true });
     audit("audit.clear", {});
+    return { ok: true };
+  });
+
+  ipcMain.handle("debug:log", async (_event, payload) => {
+    if (typeof debugLog === "function") {
+      debugLog({
+        level: String(payload?.level || "info"),
+        source: String(payload?.source || "renderer"),
+        message: String(payload?.message || ""),
+        meta: payload?.meta || {}
+      });
+    }
     return { ok: true };
   });
 }

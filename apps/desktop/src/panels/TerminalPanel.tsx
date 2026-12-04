@@ -125,15 +125,16 @@ export function TerminalPanel() {
   }, [activeTerminalId, terminalTabs, setActiveTerminal]);
 
   return (
-    <div ref={rootRef} className="flex h-full flex-col bg-[#0a1018]">
-      <div className="border-b border-border px-2 py-1.5">
-        <div className="mb-1.5 flex items-center justify-between">
+    <div ref={rootRef} className="panel-surface">
+      <div className="panel-header">
+        <div className="mb-2 flex items-start justify-between gap-3">
           <div>
-            <div className="text-[11px] uppercase tracking-[0.18em] text-muted">Terminal</div>
-            <div className="text-[12px] text-text">{activeTerminalId || "No active session"}</div>
+            <div className="panel-kicker">Terminal</div>
+            <div className="panel-title">{activeTerminalId || "No active session"}</div>
+            <div className="panel-subtitle">PowerShell sessions stay attached to the active workspace.</div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="shell-pill">{terminalTabs.length} session{terminalTabs.length === 1 ? "" : "s"}</span>
+            <span className="metric-badge">{terminalTabs.length} session{terminalTabs.length === 1 ? "" : "s"}</span>
             <Button onClick={() => void createTerminal()}>New</Button>
             <Button
               onClick={() => {
@@ -146,19 +147,16 @@ export function TerminalPanel() {
             </Button>
           </div>
         </div>
-        <div className="lumen-scroll flex items-center gap-1 overflow-x-auto">
+        <div className="tab-strip lumen-scroll">
           {terminalTabs.map((tab) => (
             <button
               key={tab.id}
-              className={`flex h-7 items-center gap-2 rounded border px-2 text-[11px] transition ${
-                tab.id === activeTerminalId
-                  ? "border-accent/40 bg-accent/10 text-accent"
-                  : "border-transparent bg-black/20 text-muted hover:text-text"
-              }`}
+              className={`panel-tab text-[11px] ${tab.id === activeTerminalId ? "active" : ""}`}
               onClick={() => setActiveTerminal(tab.id)}
             >
               <span>{tab.title}</span>
               <span
+                className="panel-tab-close"
                 onClick={(event) => {
                   event.stopPropagation();
                   void killTerminal(tab.id);
@@ -173,7 +171,7 @@ export function TerminalPanel() {
 
       <div className="relative flex-1 bg-[#0b111a]">
         {terminalTabs.length === 0 && (
-          <div className="flex h-full items-center justify-center text-xs text-muted">
+          <div className="panel-empty text-xs">
             No terminals. Click New or press Ctrl+Shift+`.
           </div>
         )}
