@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Update file "index.html". If missing, create it. Build a pol</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="hero card">
+        <div class="eyebrow">Lumen-generated full-stack demo</div>
+        <h1>Build, sign in, and ship from one local project.</h1>
+        <p class="lede">A compact website with a real backend, a login flow, and a dashboard state.</p>
+        <div class="stats">
+          <div class="stat"><span class="stat-label">Backend</span><span class="stat-value" id="health-state">Checking...</span></div>
+          <div class="stat"><span class="stat-label">User</span><span class="stat-value" id="user-state">Guest</span></div>
+          <div class="stat"><span class="stat-label">Port</span><span class="stat-value">3000</span></div>
+        </div>
+      </section>
+      <section class="panel card" id="auth-panel">
+        <div class="panel-header"><div><div class="eyebrow">Access</div><h2>Sign in</h2></div><span class="badge" id="session-badge">Not signed in</span></div>
+        <form id="login-form" class="form">
+          <label><span>Username</span><input name="username" type="text" value="demo" autocomplete="username" required /></label>
+          <label><span>Password</span><input name="password" type="password" value="demo123" autocomplete="current-password" required /></label>
+          <p class="error" id="login-error" role="status" aria-live="polite"></p>
+          <button type="submit" class="button primary">Sign in</button>
+          <p class="hint">Demo credentials: <strong>demo</strong> / <strong>demo123</strong></p>
+        </form>
+      </section>
+      <section class="panel card dashboard hidden" id="dashboard">
+        <div class="panel-header"><div><div class="eyebrow">Authenticated</div><h2>Welcome back, <span id="dashboard-user">demo</span></h2></div><button id="logout-button" class="button ghost" type="button">Log out</button></div>
+        <div class="dashboard-grid">
+          <article class="mini-card"><span class="mini-title">Today</span><strong>Launch faster</strong><p>Ship a local product, test the login, and move it to a server when ready.</p></article>
+          <article class="mini-card"><span class="mini-title">Backend</span><strong>Session-based auth</strong><p>Cookies keep the session state on the server without any client framework.</p></article>
+          <article class="mini-card"><span class="mini-title">Next step</span><strong>Host it anywhere</strong><p>Run <code>npm start</code> and deploy the folder to any Node host.</p></article>
+        </div>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

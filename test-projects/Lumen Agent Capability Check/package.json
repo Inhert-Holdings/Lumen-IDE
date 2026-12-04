@@ -1,0 +1,2 @@
+User Input:
+Write a Python program that prompts the user to enter a list of integers separated by commas, and then calculates and displays the sum of all even numbers in the list. The program should handle invalid input (e.g., non-integer values or empty lists) gracefully and display an appropriate error message. Use clear and concise variable names, and follow PEP 8 style guidelines for formatting code.
